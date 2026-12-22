@@ -12,14 +12,44 @@ import (
 )
 
 type StatusResponse struct {
-	Locked               bool       `json:"locked"`
-	LockReason           *string    `json:"lockReason"`
-	LockedAtUtc          *time.Time `json:"lockedAtUtc"`
-	PendingShutdownAtUtc *time.Time `json:"pendingShutdownAtUtc"`
-	ActiveUser           *string    `json:"activeUser"`
-	SessionLocked        bool       `json:"sessionLocked"`
-	UptimeSeconds        int64      `json:"uptimeSeconds"`
-	Platform             string     `json:"platform"`
+	Locked                bool       `json:"locked"`
+	LockReason            *string    `json:"lockReason"`
+	LockedAtUtc           *time.Time `json:"lockedAtUtc"`
+	PendingShutdownAtUtc  *time.Time `json:"pendingShutdownAtUtc"`
+	ActiveUser            *string    `json:"activeUser"`
+	SessionLocked         bool       `json:"sessionLocked"`
+	UptimeSeconds         int64      `json:"uptimeSeconds"`
+	Platform              string     `json:"platform"`
+	ManualLocked          bool       `json:"manualLocked"`
+	ScheduleLocked        bool       `json:"scheduleLocked"`
+	ScheduleEnabled       bool       `json:"scheduleEnabled"`
+	UsedMinutesToday      int        `json:"usedMinutesToday"`
+	DailyLimitMinutes     int        `json:"dailyLimitMinutes"`
+	BonusMinutesToday     int        `json:"bonusMinutesToday"`
+	RemainingMinutesToday *int       `json:"remainingMinutesToday"`
+}
+
+type TimeWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+type ScheduleRules struct {
+	Enabled           bool                    `json:"enabled"`
+	DailyLimitMinutes int                     `json:"dailyLimitMinutes"`
+	WarningMinutes    []int                   `json:"warningMinutes"`
+	Windows           map[string][]TimeWindow `json:"windows"`
+}
+
+type ScheduleResponse struct {
+	Rules                 ScheduleRules `json:"rules"`
+	UsedMinutesToday      int           `json:"usedMinutesToday"`
+	BonusMinutesToday     int           `json:"bonusMinutesToday"`
+	RemainingMinutesToday *int          `json:"remainingMinutesToday"`
+}
+
+type AddTimeRequest struct {
+	Minutes int `json:"minutes"`
 }
 
 type ActionResponse struct {
@@ -105,6 +135,24 @@ func (c *Client) Shutdown(delaySeconds int, message string) (ActionResponse, err
 func (c *Client) CancelShutdown() (ActionResponse, error) {
 	var out ActionResponse
 	err := c.doJSON(http.MethodPost, "/api/v1/shutdown/cancel", nil, &out)
+	return out, err
+}
+
+func (c *Client) GetSchedule() (ScheduleResponse, error) {
+	var out ScheduleResponse
+	err := c.doJSON(http.MethodGet, "/api/v1/schedule", nil, &out)
+	return out, err
+}
+
+func (c *Client) SetSchedule(rules ScheduleRules) (ActionResponse, error) {
+	var out ActionResponse
+	err := c.doJSON(http.MethodPut, "/api/v1/schedule", rules, &out)
+	return out, err
+}
+
+func (c *Client) AddTime(minutes int) (ActionResponse, error) {
+	var out ActionResponse
+	err := c.doJSON(http.MethodPost, "/api/v1/schedule/add-time", AddTimeRequest{Minutes: minutes}, &out)
 	return out, err
 }
 
