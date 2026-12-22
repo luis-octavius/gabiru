@@ -64,10 +64,10 @@ public sealed class LockEnforcementWorker
         }
     }
 
-    private void EnforceIfNeeded()
+    public void EnforceIfNeeded()
     {
         var state = _stateStore.GetSnapshot();
-        if (!state.IsLocked)
+        if (!state.IsLocked && !state.IsScheduleLocked)
         {
             return;
         }

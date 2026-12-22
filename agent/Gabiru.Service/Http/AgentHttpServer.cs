@@ -22,34 +22,45 @@ public sealed class AgentHttpServer
 
     private readonly AgentConfig _config;
     private readonly StateStore _store;
+    private readonly ScheduleStore _scheduleStore;
     private readonly ISystemController _sys;
-    private readonly LockEnforcementWorker _worker;
+    private readonly LockEnforcementWorker _lockWorker;
+    private readonly ScheduleWorker _scheduleWorker;
+    private readonly IClock _clock;
     private readonly AgentLogger _logger;
     private readonly byte[] _expectedTokenBytes;
-    private readonly DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
+    private readonly DateTimeOffset _startedAtUtc;
 
     public AgentHttpServer(
         AgentConfig config,
         StateStore store,
+        ScheduleStore scheduleStore,
         ISystemController sys,
-        LockEnforcementWorker worker,
+        LockEnforcementWorker lockWorker,
+        ScheduleWorker scheduleWorker,
+        IClock clock,
         AgentLogger logger)
     {
         _config = config;
         _store = store;
+        _scheduleStore = scheduleStore;
         _sys = sys;
-        _worker = worker;
+        _lockWorker = lockWorker;
+        _scheduleWorker = scheduleWorker;
+        _clock = clock;
         _logger = logger;
         _expectedTokenBytes = Encoding.UTF8.GetBytes(config.Token);
+        _startedAtUtc = clock.UtcNow;
     }
 
-    public async Task RunAsync(CancellationToken stoppingToken)
+    public async Task RunAsync(CancellationToken stoppingToken, TaskCompletionSource<int>? boundPortTcs = null)
     {
         var prefix = NormalizeListenerPrefix(_config.ListenUrl);
         using var listener = new HttpListener();
         listener.Prefixes.Add(prefix);
         listener.Start();
         _logger.Info($"HTTP server listening on {prefix}");
+        boundPortTcs?.TrySetResult(GetPortFromPrefix(prefix));
 
         using var reg = stoppingToken.Register(() =>
         {
@@ -116,6 +127,15 @@ public sealed class AgentHttpServer
                 case ("POST", "/api/v1/shutdown/cancel"):
                     await HandleCancelShutdownAsync(ctx.Response);
                     break;
+                case ("GET", "/api/v1/schedule"):
+                    await HandleGetScheduleAsync(ctx.Response);
+                    break;
+                case ("PUT", "/api/v1/schedule"):
+                    await HandlePutScheduleAsync(ctx.Request, ctx.Response);
+                    break;
+                case ("POST", "/api/v1/schedule/add-time"):
+                    await HandleAddTimeAsync(ctx.Request, ctx.Response);
+                    break;
                 default:
                     await WriteJsonAsync(ctx.Response, 404, new ActionResponse(false, "Not found."));
                     break;
@@ -139,18 +159,39 @@ public sealed class AgentHttpServer
     private Task HandleStatusAsync(HttpListenerResponse response)
     {
         var state = _store.GetSnapshot();
-        var uptime = (long)(DateTimeOffset.UtcNow - _startedAtUtc).TotalSeconds;
+        var rules = _scheduleStore.GetSnapshot();
+        var localNow = _clock.LocalNow;
+        var today = localNow.ToString("yyyy-MM-dd");
+        var isToday = string.Equals(state.UsageDate, today, StringComparison.Ordinal);
+
+        var usedMinutes = isToday ? state.UsedSecondsToday / 60 : 0;
+        var bonusMinutes = isToday ? state.BonusMinutesToday : 0;
+        var remainingMinutes = ScheduleEvaluator.ComputeRemainingMinutes(rules, state, localNow);
+
+        var locked = state.IsLocked || state.IsScheduleLocked;
+        var reason = state.IsLocked
+            ? state.LockReason
+            : (state.IsScheduleLocked ? state.ScheduleLockReason : null);
+
+        var uptime = (long)(_clock.UtcNow - _startedAtUtc).TotalSeconds;
         var platform = OperatingSystem.IsWindows() ? "windows" : "simulated";
 
         return WriteJsonAsync(response, 200, new StatusResponse(
-            Locked: state.IsLocked,
-            LockReason: state.LockReason,
+            Locked: locked,
+            LockReason: reason,
             LockedAtUtc: state.LockedAtUtc,
             PendingShutdownAtUtc: state.PendingShutdownAtUtc,
             ActiveUser: _sys.GetActiveUsername(),
             SessionLocked: _sys.IsActiveSessionLocked(),
             UptimeSeconds: uptime,
-            Platform: platform));
+            Platform: platform,
+            ManualLocked: state.IsLocked,
+            ScheduleLocked: state.IsScheduleLocked,
+            ScheduleEnabled: rules.Enabled,
+            UsedMinutesToday: usedMinutes,
+            DailyLimitMinutes: rules.DailyLimitMinutes,
+            BonusMinutesToday: bonusMinutes,
+            RemainingMinutesToday: remainingMinutes));
     }
 
     private async Task HandleLockAsync(HttpListenerRequest request, HttpListenerResponse response)
@@ -162,11 +203,11 @@ public sealed class AgentHttpServer
         {
             s.IsLocked = true;
             s.LockReason = reason;
-            s.LockedAtUtc = DateTimeOffset.UtcNow;
+            s.LockedAtUtc = _clock.UtcNow;
         });
 
         _sys.LockActiveSession();
-        _worker.TriggerCheck();
+        _lockWorker.TriggerCheck();
 
         await WriteJsonAsync(response, 200, new ActionResponse(true, $"Locked: {reason}"));
     }
@@ -221,7 +262,7 @@ public sealed class AgentHttpServer
             return;
         }
 
-        _store.Update(s => s.PendingShutdownAtUtc = DateTimeOffset.UtcNow.AddSeconds(delay));
+        _store.Update(s => s.PendingShutdownAtUtc = _clock.UtcNow.AddSeconds(delay));
         await WriteJsonAsync(response, 200, new ActionResponse(true, $"Shutdown scheduled in {delay} seconds."));
     }
 
@@ -232,6 +273,69 @@ public sealed class AgentHttpServer
 
         var msg = ok ? "Shutdown cancelled." : "No pending shutdown or cancel failed.";
         return WriteJsonAsync(response, 200, new ActionResponse(ok, msg));
+    }
+
+    private Task HandleGetScheduleAsync(HttpListenerResponse response)
+    {
+        var rules = _scheduleStore.GetSnapshot();
+        var state = _store.GetSnapshot();
+        var localNow = _clock.LocalNow;
+        var today = localNow.ToString("yyyy-MM-dd");
+        var isToday = string.Equals(state.UsageDate, today, StringComparison.Ordinal);
+
+        var usedMinutes = isToday ? state.UsedSecondsToday / 60 : 0;
+        var bonusMinutes = isToday ? state.BonusMinutesToday : 0;
+        var remaining = ScheduleEvaluator.ComputeRemainingMinutes(rules, state, localNow);
+
+        return WriteJsonAsync(response, 200, new ScheduleResponse(rules, usedMinutes, bonusMinutes, remaining));
+    }
+
+    private async Task HandlePutScheduleAsync(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var rules = await ReadJsonAsync<ScheduleRules>(request);
+        if (!ScheduleStore.Validate(rules, out var error))
+        {
+            await WriteJsonAsync(response, 400, new ActionResponse(false, error));
+            return;
+        }
+
+        _scheduleStore.Save(rules!);
+        _scheduleWorker.EvaluateOnce();
+        _scheduleWorker.TriggerCheck();
+
+        await WriteJsonAsync(response, 200, new ActionResponse(true, "Schedule updated."));
+    }
+
+    private async Task HandleAddTimeAsync(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var req = await ReadJsonAsync<AddTimeRequest>(request);
+        if (req is null || req.Minutes <= 0)
+        {
+            await WriteJsonAsync(response, 400, new ActionResponse(false, "Minutes must be positive."));
+            return;
+        }
+
+        var today = _clock.LocalNow.ToString("yyyy-MM-dd");
+        var totalBonus = 0;
+
+        _store.Update(s =>
+        {
+            if (!string.Equals(s.UsageDate, today, StringComparison.Ordinal))
+            {
+                s.UsageDate = today;
+                s.UsedSecondsToday = 0;
+                s.BonusMinutesToday = 0;
+                s.SentWarningsToday = new List<string>();
+            }
+
+            s.BonusMinutesToday += req.Minutes;
+            totalBonus = s.BonusMinutesToday;
+        });
+
+        _scheduleWorker.EvaluateOnce();
+        _scheduleWorker.TriggerCheck();
+
+        await WriteJsonAsync(response, 200, new ActionResponse(true, $"Added {req.Minutes} minutes (bonus today: {totalBonus} min)."));
     }
 
     private bool IsAuthorized(HttpListenerRequest request)
@@ -286,5 +390,14 @@ public sealed class AgentHttpServer
             url += "/";
         }
         return url;
+    }
+
+    private static int GetPortFromPrefix(string prefix)
+    {
+        if (Uri.TryCreate(prefix.Replace("://+:", "://localhost:"), UriKind.Absolute, out var uri))
+        {
+            return uri.Port;
+        }
+        return 0;
     }
 }

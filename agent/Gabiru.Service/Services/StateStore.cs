@@ -31,7 +31,13 @@ public sealed class StateStore
                 IsLocked = _state.IsLocked,
                 LockReason = _state.LockReason,
                 LockedAtUtc = _state.LockedAtUtc,
-                PendingShutdownAtUtc = _state.PendingShutdownAtUtc
+                PendingShutdownAtUtc = _state.PendingShutdownAtUtc,
+                IsScheduleLocked = _state.IsScheduleLocked,
+                ScheduleLockReason = _state.ScheduleLockReason,
+                UsageDate = _state.UsageDate,
+                UsedSecondsToday = _state.UsedSecondsToday,
+                BonusMinutesToday = _state.BonusMinutesToday,
+                SentWarningsToday = new List<string>(_state.SentWarningsToday ?? new List<string>())
             };
         }
     }

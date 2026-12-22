@@ -15,23 +15,30 @@ if (string.IsNullOrWhiteSpace(config.Token))
 }
 
 var logger = new AgentLogger(config.DataDir);
+var clock = new SystemClock();
 var store = new StateStore(config, logger);
+var scheduleStore = new ScheduleStore(config, logger);
 ISystemController sys = OperatingSystem.IsWindows()
     ? new WindowsSystemController(logger)
     : new SimulatedSystemController(logger);
 
-var worker = new LockEnforcementWorker(store, sys, config, logger);
-var server = new AgentHttpServer(config, store, sys, worker, logger);
+var lockWorker = new LockEnforcementWorker(store, sys, config, logger);
+var scheduleWorker = new ScheduleWorker(store, scheduleStore, sys, lockWorker, clock, config, logger);
+var server = new AgentHttpServer(config, store, scheduleStore, sys, lockWorker, scheduleWorker, clock, logger);
 
 Task RunAgentAsync(CancellationToken ct)
 {
     logger.Info($"Starting Gabiru.Service (platform={(OperatingSystem.IsWindows() ? "windows" : "simulated")}, dataDir={config.DataDir})");
-    return Task.WhenAll(worker.RunAsync(ct), server.RunAsync(ct));
+    return Task.WhenAll(lockWorker.RunAsync(ct), scheduleWorker.RunAsync(ct), server.RunAsync(ct));
 }
 
 if (isServiceMode && OperatingSystem.IsWindows())
 {
-    WindowsServiceHost.Run(RunAgentAsync, () => worker.TriggerCheck());
+    WindowsServiceHost.Run(RunAgentAsync, () =>
+    {
+        lockWorker.TriggerCheck();
+        scheduleWorker.TriggerCheck();
+    });
 }
 else
 {
@@ -78,6 +85,7 @@ static AgentConfig LoadAgentConfig()
             if (!string.IsNullOrWhiteSpace(loaded.Token)) config.Token = loaded.Token;
             if (!string.IsNullOrWhiteSpace(loaded.DataDir) && string.IsNullOrWhiteSpace(envDataDir)) config.DataDir = loaded.DataDir;
             if (loaded.LockPollIntervalMs > 0) config.LockPollIntervalMs = loaded.LockPollIntervalMs;
+            if (loaded.SchedulePollIntervalMs > 0) config.SchedulePollIntervalMs = loaded.SchedulePollIntervalMs;
         }
         break;
     }
@@ -98,6 +106,12 @@ static AgentConfig LoadAgentConfig()
     if (int.TryParse(envPollMs, out var pollMs) && pollMs > 0)
     {
         config.LockPollIntervalMs = pollMs;
+    }
+
+    var envSchedulePollMs = Environment.GetEnvironmentVariable("GABIRU_SCHEDULE_POLL_MS");
+    if (int.TryParse(envSchedulePollMs, out var schedulePollMs) && schedulePollMs > 0)
+    {
+        config.SchedulePollIntervalMs = schedulePollMs;
     }
 
     return config;
