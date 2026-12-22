@@ -1,0 +1,104 @@
+using System.Text.Json;
+using Gabiru.Service.Http;
+using Gabiru.Service.Models;
+using Gabiru.Service.Platform;
+using Gabiru.Service.Services;
+
+var isServiceMode = args.Any(a => string.Equals(a, "--service", StringComparison.OrdinalIgnoreCase));
+var config = LoadAgentConfig();
+
+if (string.IsNullOrWhiteSpace(config.Token))
+{
+    Console.Error.WriteLine("ERROR: Gabiru agent token is not configured. Set GABIRU_TOKEN or provide token in config.json.");
+    Environment.ExitCode = 1;
+    return;
+}
+
+var logger = new AgentLogger(config.DataDir);
+var store = new StateStore(config, logger);
+ISystemController sys = OperatingSystem.IsWindows()
+    ? new WindowsSystemController(logger)
+    : new SimulatedSystemController(logger);
+
+var worker = new LockEnforcementWorker(store, sys, config, logger);
+var server = new AgentHttpServer(config, store, sys, worker, logger);
+
+Task RunAgentAsync(CancellationToken ct)
+{
+    logger.Info($"Starting Gabiru.Service (platform={(OperatingSystem.IsWindows() ? "windows" : "simulated")}, dataDir={config.DataDir})");
+    return Task.WhenAll(worker.RunAsync(ct), server.RunAsync(ct));
+}
+
+if (isServiceMode && OperatingSystem.IsWindows())
+{
+    WindowsServiceHost.Run(RunAgentAsync, () => worker.TriggerCheck());
+}
+else
+{
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        cts.Cancel();
+    };
+    await RunAgentAsync(cts.Token);
+}
+
+static AgentConfig LoadAgentConfig()
+{
+    var config = new AgentConfig();
+    var envDataDir = Environment.GetEnvironmentVariable("GABIRU_DATA_DIR");
+    if (!string.IsNullOrWhiteSpace(envDataDir))
+    {
+        config.DataDir = envDataDir.Trim();
+    }
+
+    var candidates = new[]
+    {
+        Path.Combine(config.DataDir, "config.json"),
+        Path.Combine(AppContext.BaseDirectory, "config.json"),
+        Path.Combine(Directory.GetCurrentDirectory(), "config.json")
+    };
+
+    foreach (var path in candidates)
+    {
+        if (!File.Exists(path))
+        {
+            continue;
+        }
+
+        var json = File.ReadAllText(path);
+        var loaded = JsonSerializer.Deserialize<AgentConfig>(json, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+        if (loaded is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(loaded.ListenUrl)) config.ListenUrl = loaded.ListenUrl;
+            if (!string.IsNullOrWhiteSpace(loaded.Token)) config.Token = loaded.Token;
+            if (!string.IsNullOrWhiteSpace(loaded.DataDir) && string.IsNullOrWhiteSpace(envDataDir)) config.DataDir = loaded.DataDir;
+            if (loaded.LockPollIntervalMs > 0) config.LockPollIntervalMs = loaded.LockPollIntervalMs;
+        }
+        break;
+    }
+
+    var envToken = Environment.GetEnvironmentVariable("GABIRU_TOKEN");
+    if (!string.IsNullOrWhiteSpace(envToken))
+    {
+        config.Token = envToken.Trim();
+    }
+
+    var envListenUrl = Environment.GetEnvironmentVariable("GABIRU_LISTEN_URL");
+    if (!string.IsNullOrWhiteSpace(envListenUrl))
+    {
+        config.ListenUrl = envListenUrl.Trim();
+    }
+
+    var envPollMs = Environment.GetEnvironmentVariable("GABIRU_POLL_MS");
+    if (int.TryParse(envPollMs, out var pollMs) && pollMs > 0)
+    {
+        config.LockPollIntervalMs = pollMs;
+    }
+
+    return config;
+}
