@@ -26,7 +26,7 @@ O **Gabiru** é um sistema cliente-servidor para gerenciar o tempo de uso, bloqu
 |                                   |                                         |  +-------------------------------------+  |
 |  gabiru (CLI em Go)               |                                         |  | Gabiru.Service (C# / .NET)          |  |
 |  - status                         |                                         |  | Windows Service (LocalSystem)       |  |
-|  - lock / unlock                  |                                         |  | - API HTTP (Kestrel)                |  |
+|  - lock / unlock                  |                                         |  | - API HTTP (HttpListener)         |  |
 |  - msg "texto"                    |                                         |  | - Lock Loop / Sessão                |  |
 |  - shutdown --delay 60            |                                         |  | - Agendador de Horários             |  |
 |  - schedule ...                   |                                         |  | - Persistência (ProgramData)        |  |
@@ -61,8 +61,8 @@ gabiru/
 ## 3. Decisões Técnicas
 
 ### 3.1. Stack
-- **Agente (`agent/`):** C# (.NET) pela integração nativa com Windows Services, APIs Win32 (`WTSQueryUserToken`, `CreateProcessAsUser`, `LockWorkStation`, `ExitWindowsEx`) e facilidade de cross-compilação a partir do Linux (`dotnet publish -r win-x64 --self-contained`).
-- **Controlador (`cli/`):** Go por gerar binário único, leve, rápido e multiplataforma (Arch Linux e Windows 11).
+- **Agente (`agent/`):** C# (.NET 8 LTS, `Microsoft.NET.Sdk`, zero dependências NuGet externas) pela integração nativa com Windows Services (`advapi32.dll` via P/Invoke), APIs Win32 (`WTSGetActiveConsoleSessionId`, `WTSQuerySessionInformationW`, `WTSDisconnectSession`, `WTSSendMessageW`) e servidor HTTP embarcado via `System.Net.HttpListener` na porta padrão `5874`.
+- **Controlador (`cli/`):** Go (apenas biblioteca padrão) por gerar binário único, leve, rápido e multiplataforma (Arch Linux e Windows 11).
 
 ### 3.2. Rede e Autenticação (Tailscale + Token Estático)
 - **Transporte:** Tailscale cria uma rede privada criptografada ponta a ponta via WireGuard entre o PC Pai e o PC Filho.
@@ -71,8 +71,9 @@ gabiru/
 
 ### 3.3. Estratégia de Bloqueio (Lock Loop)
 - Apenas chamar `LockWorkStation()` trava a tela do Windows, mas permite que o usuário desbloqueie imediatamente digitando a senha.
-- **Solução adotada:** O serviço mantém um estado persistente (`isLocked` manual ou bloqueio por horário). Enquanto estiver bloqueado, o serviço monitora a sessão ativa (eventos de desbloqueio / verificação periódica a cada 1–2s). Se o usuário desbloquear com a senha, o serviço trava a sessão novamente de imediato (e pode exibir um aviso rápido).
+- **Solução adotada:** O serviço mantém um estado persistente (`state.json` com `isLocked`) e utiliza `WTSDisconnectSession` (compatível com execução na Sessão 0 do `LocalSystem`) para enviar a sessão ativa para a tela de bloqueio do Windows. Enquanto estiver bloqueado, o `LockEnforcementWorker` monitora o estado da sessão (`WTSConnectState`) a cada ~1,5s e também reage a eventos `SERVICE_CONTROL_SESSIONCHANGE` do SCM: se o usuário desbloquear com a senha, o serviço trava a sessão novamente de imediato.
 - O desbloqueio só acontece via comando `gabiru unlock` ou quando o relógio retorna para uma janela de horário permitida.
+- **Mensagens na tela:** Na Fase 1, mensagens são enviadas diretamente para a sessão ativa via `WTSSendMessageW` (`MB_OK | MB_ICONINFORMATION | MB_TOPMOST`). Na Fase 3, `Gabiru.UI` poderá substituir/complementar com interface customizada.
 
 ### 3.4. Discrição e Proteção no Windows 11
 - O agente roda como **Windows Service** sob a conta `LocalSystem`, sem janela e sem ícone na bandeja.
@@ -106,13 +107,14 @@ Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/he
 - [x] Inicializar repositório Git com `.gitignore`, `README.md` e `docs/ARCHITECTURE.md`.
 
 ### Fase 1 — MVP (Comunicação e Comandos Básicos)
-- [ ] Criar projeto `agent/Gabiru.Service` (.NET Worker Service + Kestrel HTTP + autenticação Bearer Token).
-- [ ] Implementar endpoints `/status`, `/lock`, `/unlock`, `/shutdown`, `/shutdown/cancel` e `/message`.
-- [ ] Implementar **Lock Loop** na sessão ativa do Windows (detectar desbloqueio e re-travar enquanto `locked = true`).
-- [ ] Implementar exibição básica de mensagem na sessão do usuário (via processo auxiliar `Gabiru.UI` ou API `WTSSendMessage`).
-- [ ] Criar projeto `cli/` em Go com configuração local (`~/.config/gabiru/config.json`) e comandos: `status`, `lock`, `unlock`, `msg`, `shutdown`.
-- [ ] Criar script PowerShell (`agent/scripts/install.ps1`) para instalar o serviço, gerar token, configurar firewall (porta apenas na interface Tailscale/LAN) e habilitar auto-recovery.
-- [ ] Testar compilação cruzada no Arch Linux (`win-x64`) e validar execução no Windows 11.
+- [x] Criar projeto `agent/Gabiru.Service` (.NET 8 + `HttpListener` nativo + autenticação Bearer Token).
+- [x] Implementar endpoints `/status`, `/lock`, `/unlock`, `/shutdown`, `/shutdown/cancel` e `/message`.
+- [x] Implementar **Lock Loop** na sessão ativa do Windows (`WTSDisconnectSession` + `LockEnforcementWorker` + eventos `SERVICE_CONTROL_SESSIONCHANGE`).
+- [x] Implementar exibição básica de mensagem na sessão do usuário (`WTSSendMessageW`).
+- [x] Criar projeto `cli/` em Go com configuração local (`~/.config/gabiru/config.json`) e comandos: `status`, `lock`, `unlock`, `msg`, `shutdown`.
+- [x] Criar scripts PowerShell (`agent/scripts/install.ps1` e `uninstall.ps1`) para instalar o serviço, gerar token, configurar firewall (porta `5874`) e habilitar auto-recovery.
+- [x] Validar compilação do agente, testes unitários da CLI, compilação cruzada da CLI (`linux/amd64` e `windows/amd64`) e fluxo E2E simulado no Linux.
+- [ ] Publicar (`win-x64`) e validar execução física como Windows Service no Windows 11.
 
 ### Fase 2 — Controle de Horários e Limite Diário
 - [ ] Definir schema JSON das regras de horário (`rules.json`: janelas por dia da semana + limite máximo de minutos/dia).
