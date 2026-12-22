@@ -74,8 +74,9 @@ public sealed class LockEnforcementWorker
 
         if (!_systemController.IsActiveSessionLocked())
         {
+            var reason = state.IsLocked ? state.LockReason : state.ScheduleLockReason;
             _logger.Info("Active session unlocked while lock is enforced; locking session.");
-            _systemController.LockActiveSession();
+            _systemController.LockActiveSession(reason);
         }
     }
 }

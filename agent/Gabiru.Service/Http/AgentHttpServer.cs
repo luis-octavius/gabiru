@@ -206,7 +206,7 @@ public sealed class AgentHttpServer
             s.LockedAtUtc = _clock.UtcNow;
         });
 
-        _sys.LockActiveSession();
+        _sys.LockActiveSession(reason);
         _lockWorker.TriggerCheck();
 
         await WriteJsonAsync(response, 200, new ActionResponse(true, $"Locked: {reason}"));

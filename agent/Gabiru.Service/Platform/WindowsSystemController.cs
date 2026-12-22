@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Gabiru.Service.Models;
 using Gabiru.Service.Services;
 
 namespace Gabiru.Service.Platform;
@@ -17,10 +18,12 @@ public sealed class WindowsSystemController : ISystemController
     private const uint MbIconInformation = 0x00000040;
     private const uint MbTopMost = 0x00040000;
 
+    private readonly AgentConfig _config;
     private readonly AgentLogger _logger;
 
-    public WindowsSystemController(AgentLogger logger)
+    public WindowsSystemController(AgentConfig config, AgentLogger logger)
     {
+        _config = config;
         _logger = logger;
     }
 
@@ -88,8 +91,28 @@ public sealed class WindowsSystemController : ISystemController
         }
     }
 
-    public bool LockActiveSession()
+    public bool LockActiveSession(string? reason = null)
     {
+        if (string.Equals(_config.LockMode, "overlay", StringComparison.OrdinalIgnoreCase))
+        {
+            var uiPath = ResolveUiExecutablePath();
+            if (uiPath is not null)
+            {
+                if (IsUiRunning())
+                {
+                    return true;
+                }
+
+                var stateFile = Path.Combine(_config.DataDir, "state.json");
+                var msg = string.IsNullOrWhiteSpace(reason) ? "Este computador está bloqueado no momento." : reason;
+                var args = $"--mode lock --reason {QuoteArg(msg)} --state-file {QuoteArg(stateFile)}";
+                if (UserSessionLauncher.LaunchInActiveSession(uiPath, args, _logger))
+                {
+                    return true;
+                }
+            }
+        }
+
         var sessionId = WTSGetActiveConsoleSessionId();
         if (sessionId == InvalidSessionId)
         {
@@ -108,6 +131,16 @@ public sealed class WindowsSystemController : ISystemController
 
     public bool ShowMessage(string title, string message, int timeoutSeconds)
     {
+        var uiPath = ResolveUiExecutablePath();
+        if (uiPath is not null)
+        {
+            var args = $"--mode message --title {QuoteArg(title)} --message {QuoteArg(message)} --timeout {Math.Max(0, timeoutSeconds)}";
+            if (UserSessionLauncher.LaunchInActiveSession(uiPath, args, _logger))
+            {
+                return true;
+            }
+        }
+
         var sessionId = WTSGetActiveConsoleSessionId();
         if (sessionId == InvalidSessionId)
         {
@@ -203,6 +236,33 @@ public sealed class WindowsSystemController : ISystemController
             _logger.Error("Failed to invoke shutdown.exe", ex);
             return false;
         }
+    }
+
+    private string? ResolveUiExecutablePath()
+    {
+        var candidate = !string.IsNullOrWhiteSpace(_config.UiExecutablePath)
+            ? _config.UiExecutablePath
+            : Path.Combine(AppContext.BaseDirectory, "Gabiru.UI.exe");
+
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    private static bool IsUiRunning()
+    {
+        try
+        {
+            return Process.GetProcessesByName("Gabiru.UI").Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string QuoteArg(string value)
+    {
+        var escaped = value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        return $"\"{escaped}\"";
     }
 
     [DllImport("kernel32.dll")]

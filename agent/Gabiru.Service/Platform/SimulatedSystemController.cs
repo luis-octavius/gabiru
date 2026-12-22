@@ -16,10 +16,10 @@ public sealed class SimulatedSystemController : ISystemController
 
     public bool IsActiveSessionLocked() => _sessionLocked;
 
-    public bool LockActiveSession()
+    public bool LockActiveSession(string? reason = null)
     {
         _sessionLocked = true;
-        _logger.Info("[SIMULATED] Active session locked.");
+        _logger.Info($"[SIMULATED] Active session locked. Reason={reason ?? "-"}");
         return true;
     }
 

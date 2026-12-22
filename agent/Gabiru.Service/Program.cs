@@ -19,7 +19,7 @@ var clock = new SystemClock();
 var store = new StateStore(config, logger);
 var scheduleStore = new ScheduleStore(config, logger);
 ISystemController sys = OperatingSystem.IsWindows()
-    ? new WindowsSystemController(logger)
+    ? new WindowsSystemController(config, logger)
     : new SimulatedSystemController(logger);
 
 var lockWorker = new LockEnforcementWorker(store, sys, config, logger);
@@ -86,6 +86,8 @@ static AgentConfig LoadAgentConfig()
             if (!string.IsNullOrWhiteSpace(loaded.DataDir) && string.IsNullOrWhiteSpace(envDataDir)) config.DataDir = loaded.DataDir;
             if (loaded.LockPollIntervalMs > 0) config.LockPollIntervalMs = loaded.LockPollIntervalMs;
             if (loaded.SchedulePollIntervalMs > 0) config.SchedulePollIntervalMs = loaded.SchedulePollIntervalMs;
+            if (!string.IsNullOrWhiteSpace(loaded.LockMode)) config.LockMode = loaded.LockMode;
+            if (!string.IsNullOrWhiteSpace(loaded.UiExecutablePath)) config.UiExecutablePath = loaded.UiExecutablePath;
         }
         break;
     }
@@ -112,6 +114,18 @@ static AgentConfig LoadAgentConfig()
     if (int.TryParse(envSchedulePollMs, out var schedulePollMs) && schedulePollMs > 0)
     {
         config.SchedulePollIntervalMs = schedulePollMs;
+    }
+
+    var envLockMode = Environment.GetEnvironmentVariable("GABIRU_LOCK_MODE");
+    if (!string.IsNullOrWhiteSpace(envLockMode))
+    {
+        config.LockMode = envLockMode.Trim();
+    }
+
+    var envUiPath = Environment.GetEnvironmentVariable("GABIRU_UI_PATH");
+    if (!string.IsNullOrWhiteSpace(envUiPath))
+    {
+        config.UiExecutablePath = envUiPath.Trim();
     }
 
     return config;

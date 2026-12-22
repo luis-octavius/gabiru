@@ -1,5 +1,6 @@
 param(
     [string]$SourceDir = "$PSScriptRoot\..\Gabiru.Service\bin\Release\net8.0\win-x64\publish",
+    [string]$UiSourceDir = "$PSScriptRoot\..\Gabiru.UI\bin\Release\net8.0\win-x64\publish",
     [string]$InstallDir = "C:\Program Files\Gabiru",
     [string]$DataDir = "C:\ProgramData\Gabiru",
     [string]$ServiceName = "GabiruAgent",
@@ -33,6 +34,11 @@ if ($existing) {
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 Copy-Item -Path "$SourceDir\*" -Destination $InstallDir -Recurse -Force
 
+if (Test-Path $UiSourceDir) {
+    Copy-Item -Path "$UiSourceDir\*" -Destination $InstallDir -Recurse -Force
+    Write-Host "Gabiru.UI copiado para $InstallDir."
+}
+
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 $dataItem = Get-Item $DataDir
 $dataItem.Attributes = $dataItem.Attributes -bor [System.IO.FileAttributes]::Hidden
@@ -48,6 +54,7 @@ if (-not (Test-Path $configPath)) {
         token = $token
         dataDir = $DataDir
         lockPollIntervalMs = 1500
+        lockMode = "session"
     }
     $configObj | ConvertTo-Json -Depth 4 | Set-Content -Path $configPath -Encoding UTF8
 

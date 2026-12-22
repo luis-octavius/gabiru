@@ -7,6 +7,8 @@ public sealed class AgentConfig
     public string DataDir { get; set; } = GetDefaultDataDir();
     public int LockPollIntervalMs { get; set; } = 1500;
     public int SchedulePollIntervalMs { get; set; } = 10000;
+    public string LockMode { get; set; } = "session";
+    public string? UiExecutablePath { get; set; }
 
     public static string GetDefaultDataDir()
     {
