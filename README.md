@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/gabiru_logo.png" alt="Gabiru Logo" width="240" />
+</p>
+
 # Gabiru
 
 Sistema de controle parental remoto desenvolvido em **C# (.NET)** (Agente no PC Filho — Windows 11) e **Go** (Controlador no PC Pai — Arch Linux / Windows 11).
