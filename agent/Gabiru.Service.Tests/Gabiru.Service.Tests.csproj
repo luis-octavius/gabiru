@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
+    <NuGetAudit>false</NuGetAudit>
+    <RuntimeFrameworkVersion>8.0.28</RuntimeFrameworkVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <KnownFrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="8.0.28" LatestRuntimeFrameworkVersion="8.0.28" DefaultRuntimeFrameworkVersion="8.0.28" />
+    <KnownFrameworkReference Update="Microsoft.AspNetCore.App" TargetingPackVersion="8.0.28" LatestRuntimeFrameworkVersion="8.0.28" DefaultRuntimeFrameworkVersion="8.0.28" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Gabiru.Service\Gabiru.Service.csproj" />
+  </ItemGroup>
+
+</Project>
