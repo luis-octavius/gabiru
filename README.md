@@ -16,6 +16,7 @@ Sistema de controle parental remoto desenvolvido em **C# (.NET)** (Agente no PC 
 
 ## Documentação
 
+- [Guia de Instalação, Uso e Testes](USAGE.md) — passo a passo para PC Pai (Arch Linux/Windows), PC Filho (Windows 11), comandos da CLI e execução dos testes.
 - [Arquitetura e Roadmap](docs/ARCHITECTURE.md) — documento vivo com decisões técnicas, diagrama de componentes, contrato da API e checklist de tarefas.
 
 ## Convenções do Repositório
