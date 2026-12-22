@@ -1,0 +1,23 @@
+# .NET / C#
+agent/**/bin/
+agent/**/obj/
+agent/**/publish/
+*.user
+*.suo
+*.cache
+
+# Go
+cli/bin/
+cli/gabiru
+cli/gabiru.exe
+
+# Configurações e segredos locais
+*.env
+config.local.json
+secrets.json
+
+# SO e editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

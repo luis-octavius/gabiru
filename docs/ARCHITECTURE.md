@@ -1,0 +1,129 @@
+# Arquitetura e Roadmap — Gabiru
+
+> **Documento vivo:** manter este arquivo atualizado a cada mudança arquitetural, decisão técnica relevante ou conclusão de tarefa.
+
+---
+
+## 1. Visão Geral
+
+O **Gabiru** é um sistema cliente-servidor para gerenciar o tempo de uso, bloqueio, mensagens e desligamento remoto de um computador **Windows 11** (PC Filho) a partir de um computador **Arch Linux** ou **Windows 11** (PC Pai).
+
+### Requisitos Principais
+- Controle a partir do terminal (CLI) no PC Pai (e opcionalmente GUI simples no futuro).
+- Agente discreto no PC Filho rodando em segundo plano sem ícone na barra de tarefas ou bandeja do sistema.
+- Suporte a bloqueio remoto, envio de mensagens específicas, desligamento remoto e agendamento de horários permitidos.
+- Funcionamento confiável na rede local ou via **Tailscale**, sem necessidade de renovação frequente de tokens.
+- Regras de horário persistidas localmente no PC Filho para funcionar mesmo com o PC Pai desligado.
+
+---
+
+## 2. Arquitetura do Sistema
+
+```text
++-----------------------------------+          Tailscale (WireGuard)          +-------------------------------------------+
+|         PC Pai (Controlador)      |       HTTP + Bearer Token estático      |          PC Filho (Windows 11)            |
+|      Arch Linux / Windows 11      | --------------------------------------> |                                           |
+|                                   |                                         |  +-------------------------------------+  |
+|  gabiru (CLI em Go)               |                                         |  | Gabiru.Service (C# / .NET)          |  |
+|  - status                         |                                         |  | Windows Service (LocalSystem)       |  |
+|  - lock / unlock                  |                                         |  | - API HTTP (Kestrel)                |  |
+|  - msg "texto"                    |                                         |  | - Lock Loop / Sessão                |  |
+|  - shutdown --delay 60            |                                         |  | - Agendador de Horários             |  |
+|  - schedule ...                   |                                         |  | - Persistência (ProgramData)        |  |
++-----------------------------------+                                         |  +------------------+------------------+  |
+                                                                              |                     |                     |
+                                                                              |         CreateProcessAsUser / IPC         |
+                                                                              |                     v                     |
+                                                                              |  +-------------------------------------+  |
+                                                                              |  | Gabiru.UI (C# / WinForms ou WPF)    |  |
+                                                                              |  | Sessão do Usuário (sob demanda)     |  |
+                                                                              |  | - Pop-up de mensagens               |  |
+                                                                              |  | - Tela de bloqueio (Fase 3)         |  |
+                                                                              |  +-------------------------------------+  |
+                                                                              +-------------------------------------------+
+```
+
+### Estrutura de Diretórios Planejada
+
+```text
+gabiru/
+├── docs/
+│   └── ARCHITECTURE.md       # Este documento
+├── agent/
+│   ├── Gabiru.Service/       # Windows Service (C# / .NET): API HTTP, agendador, controle de sessão
+│   ├── Gabiru.UI/            # Processo auxiliar de interface na sessão do usuário (mensagens / bloqueio)
+│   └── scripts/              # Scripts PowerShell para instalação, configuração de serviço e permissões
+└── cli/                      # Controlador multiplataforma em Go (Arch Linux & Windows)
+```
+
+---
+
+## 3. Decisões Técnicas
+
+### 3.1. Stack
+- **Agente (`agent/`):** C# (.NET) pela integração nativa com Windows Services, APIs Win32 (`WTSQueryUserToken`, `CreateProcessAsUser`, `LockWorkStation`, `ExitWindowsEx`) e facilidade de cross-compilação a partir do Linux (`dotnet publish -r win-x64 --self-contained`).
+- **Controlador (`cli/`):** Go por gerar binário único, leve, rápido e multiplataforma (Arch Linux e Windows 11).
+
+### 3.2. Rede e Autenticação (Tailscale + Token Estático)
+- **Transporte:** Tailscale cria uma rede privada criptografada ponta a ponta via WireGuard entre o PC Pai e o PC Filho.
+- **Expiração do Tailscale:** Por padrão, chaves de máquina no Tailscale expiram em 180 dias. Ao marcar **Disable key expiry** no painel administrativo do Tailscale para os dois PCs, a autenticação do túnel **nunca expira**.
+- **Autenticação da API:** Token secreto estático (ex.: 32–64 bytes aleatórios) configurado na instalação em ambos os lados e enviado via cabeçalho `Authorization: Bearer <token>`. Não expira automaticamente, podendo ser rotacionado manualmente quando desejado.
+
+### 3.3. Estratégia de Bloqueio (Lock Loop)
+- Apenas chamar `LockWorkStation()` trava a tela do Windows, mas permite que o usuário desbloqueie imediatamente digitando a senha.
+- **Solução adotada:** O serviço mantém um estado persistente (`isLocked` manual ou bloqueio por horário). Enquanto estiver bloqueado, o serviço monitora a sessão ativa (eventos de desbloqueio / verificação periódica a cada 1–2s). Se o usuário desbloquear com a senha, o serviço trava a sessão novamente de imediato (e pode exibir um aviso rápido).
+- O desbloqueio só acontece via comando `gabiru unlock` ou quando o relógio retorna para uma janela de horário permitida.
+
+### 3.4. Discrição e Proteção no Windows 11
+- O agente roda como **Windows Service** sob a conta `LocalSystem`, sem janela e sem ícone na bandeja.
+- Configurado com **Service Recovery** automático (caso o serviço seja encerrado inesperadamente, o próprio Windows o reinicia em poucos segundos).
+- Arquivos de configuração e regras salvos em `C:\ProgramData\Gabiru\` (oculto por padrão no Explorer).
+- **Nota de segurança:** Atualmente a conta do filho possui privilégios de Administrador. Embora o serviço fique discreto e fora da vista comum, a recomendação definitiva contra remoção manual (caso ele aprenda a usar `services.msc` ou o Gerenciador de Tarefas avançado) é migrar a conta dele no futuro para **Usuário Padrão**, mantendo a conta Administrador exclusiva do pai.
+
+---
+
+## 4. Contrato Inicial da API HTTP (Agente)
+
+Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/health` ou todas protegidas por padrão — **decisão:** proteger todas as rotas).
+
+| Método | Rota | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/status` | Retorna estado atual (`locked`, motivo do bloqueio, usuário ativo, tempo usado hoje, uptime). |
+| `POST` | `/api/v1/lock` | Ativa o estado de bloqueio (Lock Loop) com mensagem opcional. |
+| `POST` | `/api/v1/unlock` | Desativa o bloqueio manual. |
+| `POST` | `/api/v1/message` | Exibe uma mensagem na tela do usuário logado. |
+| `POST` | `/api/v1/shutdown` | Agenda desligamento do PC (`delaySeconds`, `message`). |
+| `POST` | `/api/v1/shutdown/cancel` | Cancela um desligamento pendente. |
+| `GET` | `/api/v1/schedule` | Consulta regras de horário e limite diário atuais. |
+| `PUT` | `/api/v1/schedule` | Atualiza e persiste as regras de horário localmente. |
+
+---
+
+## 5. Roadmap (O que deve ser feito)
+
+### Fase 0 — Fundação e Documentação
+- [x] Definir stack (C# + Go) e arquitetura base.
+- [x] Inicializar repositório Git com `.gitignore`, `README.md` e `docs/ARCHITECTURE.md`.
+
+### Fase 1 — MVP (Comunicação e Comandos Básicos)
+- [ ] Criar projeto `agent/Gabiru.Service` (.NET Worker Service + Kestrel HTTP + autenticação Bearer Token).
+- [ ] Implementar endpoints `/status`, `/lock`, `/unlock`, `/shutdown`, `/shutdown/cancel` e `/message`.
+- [ ] Implementar **Lock Loop** na sessão ativa do Windows (detectar desbloqueio e re-travar enquanto `locked = true`).
+- [ ] Implementar exibição básica de mensagem na sessão do usuário (via processo auxiliar `Gabiru.UI` ou API `WTSSendMessage`).
+- [ ] Criar projeto `cli/` em Go com configuração local (`~/.config/gabiru/config.json`) e comandos: `status`, `lock`, `unlock`, `msg`, `shutdown`.
+- [ ] Criar script PowerShell (`agent/scripts/install.ps1`) para instalar o serviço, gerar token, configurar firewall (porta apenas na interface Tailscale/LAN) e habilitar auto-recovery.
+- [ ] Testar compilação cruzada no Arch Linux (`win-x64`) e validar execução no Windows 11.
+
+### Fase 2 — Controle de Horários e Limite Diário
+- [ ] Definir schema JSON das regras de horário (`rules.json`: janelas por dia da semana + limite máximo de minutos/dia).
+- [ ] Implementar persistência local protegida em `C:\ProgramData\Gabiru\rules.json` + controle de tempo usado no dia.
+- [ ] Implementar loop verificador de horários no `Gabiru.Service` com avisos automáticos (ex.: faltando 10 min, 5 min e 1 min).
+- [ ] Adicionar comandos `gabiru schedule show|set|add-time` na CLI em Go.
+
+### Fase 3 — Interface de Usuário Avançada (`Gabiru.UI`)
+- [ ] Criar `Gabiru.UI` (WinForms/WPF) para exibir mensagens estilizadas que não somem sozinhas até confirmação.
+- [ ] (Opcional) Implementar tela de bloqueio em tela cheia com mensagem personalizada do pai e contagem regressiva.
+
+### Fase 4 — Melhorias de Uso (PC Pai)
+- [ ] (Opcional) Adicionar modo TUI ou interface Web local (`gabiru web`) no binário Go para controle visual rápido.
+- [ ] Script de atualização rápida do agente no Windows 11.
