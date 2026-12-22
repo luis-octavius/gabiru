@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Gabiru.Service\Gabiru.Service.csproj" />
+    <ProjectReference Include="..\Gabiru.UI\Gabiru.UI.csproj" />
   </ItemGroup>
 
 </Project>

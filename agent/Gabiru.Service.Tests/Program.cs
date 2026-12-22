@@ -7,6 +7,7 @@ using Gabiru.Service.Http;
 using Gabiru.Service.Models;
 using Gabiru.Service.Services;
 using Gabiru.Service.Tests;
+using Gabiru.UI;
 
 var passed = 0;
 var failed = 0;
@@ -338,6 +339,26 @@ await RunTestAsync("AgentHttpServer_EndToEndWithMocks", async () =>
         cts.Cancel();
         Directory.Delete(dir, true);
     }
+});
+
+RunSyncTest("UiOptions_ParsesMessageAndLockModes", () =>
+{
+    Assert(UiOptions.TryParse(new[] { "--mode", "message", "--title", "Pai", "--message", "Oi", "--timeout", "15" }, out var msgOpts, out _)
+        && msgOpts is { Mode: UiMode.Message, Title: "Pai", Message: "Oi", TimeoutSeconds: 15 },
+        "message mode should parse");
+
+    Assert(UiOptions.TryParse(new[] { "--mode", "lock", "--reason", "Estudar", "--state-file", "state.json" }, out var lockOpts, out _)
+        && lockOpts is { Mode: UiMode.Lock, Title: "Computador Bloqueado", Message: "Estudar", StateFilePath: "state.json" },
+        "lock mode should parse with --reason alias");
+
+    Assert(!UiOptions.TryParse(new[] { "--mode", "message" }, out _, out _), "message mode without text should fail");
+    Assert(!UiOptions.TryParse(new[] { "--mode", "unknown" }, out _, out _), "unknown mode should fail");
+});
+
+RunSyncTest("AgentConfig_DefaultsToSessionLockMode", () =>
+{
+    var cfg = new AgentConfig();
+    Assert(cfg.LockMode == "session", $"expected default lockMode 'session', got '{cfg.LockMode}'");
 });
 
 Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");

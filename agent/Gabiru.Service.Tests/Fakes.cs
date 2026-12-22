@@ -31,7 +31,7 @@ internal sealed class FakeSystemController : ISystemController
 
     public bool IsActiveSessionLocked() => SessionLocked;
 
-    public bool LockActiveSession()
+    public bool LockActiveSession(string? reason = null)
     {
         LockCalls++;
         SessionLocked = true;
