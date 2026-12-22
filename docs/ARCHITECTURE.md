@@ -95,8 +95,20 @@ Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/he
 | `POST` | `/api/v1/message` | Exibe uma mensagem na tela do usuário logado. |
 | `POST` | `/api/v1/shutdown` | Agenda desligamento do PC (`delaySeconds`, `message`). |
 | `POST` | `/api/v1/shutdown/cancel` | Cancela um desligamento pendente. |
-| `GET` | `/api/v1/schedule` | Consulta regras de horário e limite diário atuais. |
-| `PUT` | `/api/v1/schedule` | Atualiza e persiste as regras de horário localmente. |
+| `GET` | `/api/v1/schedule` | Consulta regras de horário, uso hoje, bônus e tempo restante. |
+| `PUT` | `/api/v1/schedule` | Valida, atualiza e persiste as regras de horário localmente (`rules.json`). |
+| `POST` | `/api/v1/schedule/add-time` | Concede minutos extras (`minutes`) para o dia atual. |
+
+### 4.1. Regras de Horário (`rules.json`) e Fluxo de Avisos
+- As regras ficam persistidas em `<DataDir>/rules.json` (`enabled`, `dailyLimitMinutes`, `warningMinutes`, `windows` por dia da semana `sunday`..`saturday` com intervalos `HH:mm`).
+- O `ScheduleWorker` avalia o estado periodicamente usando `IClock` e `ScheduleEvaluator`:
+  - Contabiliza `usedSecondsToday` apenas quando a sessão está ativa e desbloqueada; zera uso, bônus e avisos na virada de dia.
+  - Bloqueia (`isScheduleLocked = true`) fora da janela permitida ou ao atingir `dailyLimitMinutes + bonusMinutesToday`, e libera automaticamente ao retornar para uma janela válida ou receber tempo extra via `add-time`.
+  - Emite avisos via `ShowMessage` uma única vez por marco (`warningMinutes`, padrão `[10, 5, 1]`).
+
+### 4.2. Estratégia de Testes com Mocks
+- **Agente C# (`agent/Gabiru.Service.Tests`):** Suíte executável sem dependências NuGet externas usando `FakeClock` e `FakeSystemController` para testar validação/persistência de `rules.json`, lógica de horários/limites/avisos/virada de dia (`ScheduleEvaluator`), re-travamento (`LockEnforcementWorker`) e servidor HTTP completo in-process (`AgentHttpServer`).
+- **CLI Go (`cli/`):** Testes unitários e de integração com `httptest.NewServer` e `XDG_CONFIG_HOME` temporário cobrindo `config` (`config_test.go`), `client` (`client_test.go`) e todos os subcomandos da CLI (`main_test.go`).
 
 ---
 
@@ -117,10 +129,11 @@ Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/he
 - [ ] Publicar (`win-x64`) e validar execução física como Windows Service no Windows 11.
 
 ### Fase 2 — Controle de Horários e Limite Diário
-- [ ] Definir schema JSON das regras de horário (`rules.json`: janelas por dia da semana + limite máximo de minutos/dia).
-- [ ] Implementar persistência local protegida em `C:\ProgramData\Gabiru\rules.json` + controle de tempo usado no dia.
-- [ ] Implementar loop verificador de horários no `Gabiru.Service` com avisos automáticos (ex.: faltando 10 min, 5 min e 1 min).
-- [ ] Adicionar comandos `gabiru schedule show|set|add-time` na CLI em Go.
+- [x] Definir schema JSON das regras de horário (`rules.json`: janelas por dia da semana + limite máximo de minutos/dia).
+- [x] Implementar persistência local protegida em `C:\ProgramData\Gabiru\rules.json` + controle de tempo usado no dia.
+- [x] Implementar loop verificador de horários no `Gabiru.Service` com avisos automáticos (ex.: faltando 10 min, 5 min e 1 min).
+- [x] Adicionar comandos `gabiru schedule show|set|add-time` na CLI em Go.
+- [x] Criar suíte de testes automatizados com mocks para C# (`Gabiru.Service.Tests`) e Go (`cli/`).
 
 ### Fase 3 — Interface de Usuário Avançada (`Gabiru.UI`)
 - [ ] Criar `Gabiru.UI` (WinForms/WPF) para exibir mensagens estilizadas que não somem sozinhas até confirmação.
