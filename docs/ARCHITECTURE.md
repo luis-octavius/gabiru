@@ -61,7 +61,8 @@ gabiru/
 ## 3. Decisões Técnicas
 
 ### 3.1. Stack
-- **Agente (`agent/`):** C# (.NET 8 LTS, `Microsoft.NET.Sdk`, zero dependências NuGet externas) pela integração nativa com Windows Services (`advapi32.dll` via P/Invoke), APIs Win32 (`WTSGetActiveConsoleSessionId`, `WTSQuerySessionInformationW`, `WTSDisconnectSession`, `WTSSendMessageW`) e servidor HTTP embarcado via `System.Net.HttpListener` na porta padrão `5874`.
+- **Agente (`agent/`):** C# (.NET 8 LTS, `Microsoft.NET.Sdk`, zero dependências NuGet externas) pela integração nativa com Windows Services (`advapi32.dll` via P/Invoke), APIs Win32 (`WTSGetActiveConsoleSessionId`, `WTSQuerySessionInformationW`, `WTSDisconnectSession`, `WTSSendMessageW`, `CreateProcessAsUserW`) e servidor HTTP embarcado via `System.Net.HttpListener` na porta padrão `5874`.
+- **Interface no PC Filho (`agent/Gabiru.UI`):** C# (.NET 8, `WinExe`, zero dependências NuGet) usando APIs Win32 GUI nativas (`user32.dll` + `gdi32.dll`) para exibir mensagens estilizadas (`--mode message`) e tela de bloqueio em tela cheia (`--mode lock`).
 - **Controlador (`cli/`):** Go (apenas biblioteca padrão) por gerar binário único, leve, rápido e multiplataforma (Arch Linux e Windows 11).
 
 ### 3.2. Rede e Autenticação (Tailscale + Token Estático)
@@ -69,11 +70,12 @@ gabiru/
 - **Expiração do Tailscale:** Por padrão, chaves de máquina no Tailscale expiram em 180 dias. Ao marcar **Disable key expiry** no painel administrativo do Tailscale para os dois PCs, a autenticação do túnel **nunca expira**.
 - **Autenticação da API:** Token secreto estático (ex.: 32–64 bytes aleatórios) configurado na instalação em ambos os lados e enviado via cabeçalho `Authorization: Bearer <token>`. Não expira automaticamente, podendo ser rotacionado manualmente quando desejado.
 
-### 3.3. Estratégia de Bloqueio (Lock Loop)
+### 3.3. Estratégia de Bloqueio (Lock Loop) e `Gabiru.UI`
 - Apenas chamar `LockWorkStation()` trava a tela do Windows, mas permite que o usuário desbloqueie imediatamente digitando a senha.
-- **Solução adotada:** O serviço mantém um estado persistente (`state.json` com `isLocked`) e utiliza `WTSDisconnectSession` (compatível com execução na Sessão 0 do `LocalSystem`) para enviar a sessão ativa para a tela de bloqueio do Windows. Enquanto estiver bloqueado, o `LockEnforcementWorker` monitora o estado da sessão (`WTSConnectState`) a cada ~1,5s e também reage a eventos `SERVICE_CONTROL_SESSIONCHANGE` do SCM: se o usuário desbloquear com a senha, o serviço trava a sessão novamente de imediato.
+- **Modo `session` (padrão):** O serviço mantém um estado persistente (`state.json` com `isLocked`) e utiliza `WTSDisconnectSession` (compatível com execução na Sessão 0 do `LocalSystem`) para enviar a sessão ativa para a tela de bloqueio do Windows. Enquanto estiver bloqueado, o `LockEnforcementWorker` monitora o estado da sessão (`WTSConnectState`) a cada ~1,5s e também reage a eventos `SERVICE_CONTROL_SESSIONCHANGE` do SCM: se o usuário desbloquear com a senha, o serviço trava a sessão novamente de imediato.
+- **Modo `overlay`:** Configurando `"lockMode": "overlay"` em `config.json`, o serviço lança `Gabiru.UI.exe --mode lock` na sessão ativa via `CreateProcessAsUserW` (`UserSessionLauncher`). A janela cobre todo o desktop virtual, ignora `Alt+F4` e fecha automaticamente quando `state.json` indica desbloqueio.
 - O desbloqueio só acontece via comando `gabiru unlock` ou quando o relógio retorna para uma janela de horário permitida.
-- **Mensagens na tela:** Na Fase 1, mensagens são enviadas diretamente para a sessão ativa via `WTSSendMessageW` (`MB_OK | MB_ICONINFORMATION | MB_TOPMOST`). Na Fase 3, `Gabiru.UI` poderá substituir/complementar com interface customizada.
+- **Mensagens na tela:** Quando `Gabiru.UI.exe` está presente ao lado do serviço, `ShowMessage` o lança na sessão do usuário (`--mode message`, janela escura centralizada com botão "Entendi (OK)" e timeout opcional); caso contrário, faz fallback automático para `WTSSendMessageW`.
 
 ### 3.4. Discrição e Proteção no Windows 11
 - O agente roda como **Windows Service** sob a conta `LocalSystem`, sem janela e sem ícone na bandeja.
@@ -136,8 +138,8 @@ Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/he
 - [x] Criar suíte de testes automatizados com mocks para C# (`Gabiru.Service.Tests`) e Go (`cli/`).
 
 ### Fase 3 — Interface de Usuário Avançada (`Gabiru.UI`)
-- [ ] Criar `Gabiru.UI` (WinForms/WPF) para exibir mensagens estilizadas que não somem sozinhas até confirmação.
-- [ ] (Opcional) Implementar tela de bloqueio em tela cheia com mensagem personalizada do pai e contagem regressiva.
+- [x] Criar `Gabiru.UI` (Win32 GUI nativo, zero dependências NuGet) para exibir mensagens estilizadas que não somem sozinhas até confirmação.
+- [x] Implementar tela de bloqueio em tela cheia (`--mode lock` / `lockMode: "overlay"`) com motivo personalizado, horário atual e integração via `CreateProcessAsUserW`.
 
 ### Fase 4 — Melhorias de Uso (PC Pai)
 - [ ] (Opcional) Adicionar modo TUI ou interface Web local (`gabiru web`) no binário Go para controle visual rápido.
