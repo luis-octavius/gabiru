@@ -77,8 +77,7 @@ if (-not (Test-Path $exePath)) {
 }
 
 $binPath = "`"$exePath`" --service"
-sc.exe create $ServiceName binPath= $binPath start= auto DisplayName= "Gabiru Background Agent" | Out-Null
-sc.exe description $ServiceName "Servico de gerenciamento e seguranca do sistema." | Out-Null
+New-Service -Name $ServiceName -BinaryPathName $binPath -DisplayName "Gabiru Background Agent" -Description "Servico de gerenciamento e seguranca do sistema." -StartupType Automatic | Out-Null
 sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
 
 $fwRuleName = "GabiruAgent-TCP-$Port"
