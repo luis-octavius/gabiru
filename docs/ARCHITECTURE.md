@@ -128,7 +128,7 @@ Todas as rotas exigem `Authorization: Bearer <TOKEN>` (exceto opcionalmente `/he
 - [x] Criar projeto `cli/` em Go com configuração local (`~/.config/gabiru/config.json`) e comandos: `status`, `lock`, `unlock`, `msg`, `shutdown`.
 - [x] Criar scripts PowerShell (`agent/scripts/install.ps1` e `uninstall.ps1`) para instalar o serviço, gerar token, configurar firewall (porta `5874`) e habilitar auto-recovery.
 - [x] Validar compilação do agente, testes unitários da CLI, compilação cruzada da CLI (`linux/amd64` e `windows/amd64`) e fluxo E2E simulado no Linux.
-- [ ] Publicar (`win-x64`) e validar execução física como Windows Service no Windows 11.
+- [x] Publicar (`win-x64`) e validar execução física como Windows Service no Windows 11.
 
 ### Fase 2 — Controle de Horários e Limite Diário
 - [x] Definir schema JSON das regras de horário (`rules.json`: janelas por dia da semana + limite máximo de minutos/dia).
