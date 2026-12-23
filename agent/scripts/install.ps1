@@ -40,7 +40,7 @@ if (Test-Path $UiSourceDir) {
 }
 
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
-$dataItem = Get-Item $DataDir
+$dataItem = Get-Item -Path $DataDir -Force
 $dataItem.Attributes = $dataItem.Attributes -bor [System.IO.FileAttributes]::Hidden
 
 $configPath = Join-Path $DataDir "config.json"
