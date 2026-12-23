@@ -46,7 +46,9 @@ $dataItem.Attributes = $dataItem.Attributes -bor [System.IO.FileAttributes]::Hid
 $configPath = Join-Path $DataDir "config.json"
 if (-not (Test-Path $configPath)) {
     $bytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
     $token = ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
 
     $configObj = [ordered]@{
